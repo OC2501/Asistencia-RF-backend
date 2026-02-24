@@ -1,30 +1,33 @@
-import { Controller, Post, Body } from '@nestjs/common';
+import { Controller, Post, Body, UseInterceptors, ClassSerializerInterceptor } from '@nestjs/common';
 import { RecognitionService } from './recognition.service';
+import { CompareDto, VerifyDto } from './dto/recognition.dto';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Auth } from 'src/common/decorators/auth.decorators';
 
+@ApiTags('Recognition')
+@ApiBearerAuth()
+@Auth()
+@UseInterceptors(ClassSerializerInterceptor)
 @Controller('recognition')
 export class RecognitionController {
   constructor(private readonly recognitionService: RecognitionService) {}
 
-  @Post('compare')
-  async recognize(
-    @Body() body: { faceDescriptor: number[]; threshold?: number },
-  ) {
+  @Post('identify')
+  @ApiOperation({ summary: 'Identify an employee from a face descriptor (1:N)' })
+  async identify(@Body() compareDto: CompareDto) {
     return await this.recognitionService.recognize(
-      body.faceDescriptor,
-      body.threshold,
+      compareDto.descriptor,
+      compareDto.threshold,
     );
   }
 
-  @Post('verify')
-  async compare(
-    @Body()
-    body: { descriptor1: number[]; descriptor2: number[]; threshold?: number },
-  ) {
+  @Post('compare')
+  @ApiOperation({ summary: 'Compare two face descriptors (1:1)' })
+  async compare(@Body() verifyDto: VerifyDto) {
     return await this.recognitionService.compare(
-      body.descriptor1,
-      body.descriptor2,
-      body.threshold,
+      verifyDto.descriptor1,
+      verifyDto.descriptor2,
+      verifyDto.threshold,
     );
   }
 }
-

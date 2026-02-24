@@ -34,6 +34,10 @@ export class RoleGuard implements CanActivate {
 
     if (isPublic) return true;
 
+    if (!user) {
+      throw UNAUTHORIZED_ERROR;
+    }
+
     try {
       if (isRoles === undefined) {
         if (!isAdmin || user.role === isAdmin) {

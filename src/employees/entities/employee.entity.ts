@@ -1,6 +1,7 @@
-import { Entity, Column,OneToMany, JoinTable } from 'typeorm';
+import { Entity, Column,OneToMany, JoinTable, ManyToOne } from 'typeorm';
 import { BaseEntity } from '../../common/config/base.entity';
 import { AttendanceRecordEntity } from '../../attendance/entities/attendance-record.entity';
+import { UserEntity } from '../../users/entities/user.entity';
 
 @Entity('employee')
 export class EmployeeEntity extends BaseEntity {
@@ -19,8 +20,11 @@ export class EmployeeEntity extends BaseEntity {
   @Column()
   position: string;
 
-  @Column('float8', { array: true })
-  faceDescriptor: number[];  // Array de 128 números
+  @Column({ nullable: true })
+  photoUrl?: string;
+
+  @Column('float8', { array: true, nullable: true })
+  faceDescriptor?: number[];  // Array de 128 números
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
   registeredAt: Date;
@@ -30,4 +34,8 @@ export class EmployeeEntity extends BaseEntity {
 
   @OneToMany(() => AttendanceRecordEntity, record => record.employee, { cascade: true })
   attendanceRecords: AttendanceRecordEntity[];
+
+  @ManyToOne(() => UserEntity, user => user.employees)
+  @JoinTable( { name: 'user_id' } )
+  user: UserEntity;
 }

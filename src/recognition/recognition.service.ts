@@ -1,26 +1,29 @@
-import { forwardRef, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EmployeeEntity } from '../employees/entities/employee.entity';
-import { EmployeesService } from 'src/employees/employees.service';
+import { RecognitionLogEntity } from './entities/recognitionlog.entity';
 
 @Injectable()
 export class RecognitionService {
+  private readonly logger = new Logger(RecognitionService.name);
+
   constructor(
     @InjectRepository(EmployeeEntity)
     private readonly employeeRepository: Repository<EmployeeEntity>,
-    
-    // Si también usas el servicio de empleados:
-    @Inject(forwardRef(() => EmployeesService))
-    private readonly employeesService: EmployeesService,
+    @InjectRepository(RecognitionLogEntity)
+    private readonly logRepository: Repository<RecognitionLogEntity>,
   ) {}
 
-  /**
-   * Calcular distancia euclidiana entre dos descriptores
-   */
   private calculateEuclideanDistance(desc1: number[], desc2: number[]): number {
+    if (!Array.isArray(desc1) || !Array.isArray(desc2)) {
+      this.logger.warn('calculateEuclideanDistance: descriptor no es array', { desc1, desc2 });
+      throw new BadRequestException('Descriptor inválido. Asegúrate de enviar un array de números.');
+    }
+
     if (desc1.length !== desc2.length) {
-      throw new Error('Descriptors must have same length');
+      this.logger.warn('calculateEuclideanDistance: longitudes distintas', { lenA: desc1.length, lenB: desc2.length });
+      throw new BadRequestException('Los descriptores tienen longitudes diferentes.');
     }
 
     let sum = 0;
@@ -32,39 +35,50 @@ export class RecognitionService {
     return Math.sqrt(sum);
   }
 
-  /**
-   * Reconocer un empleado por su descriptor facial
-   */
   async recognize(
     faceDescriptor: number[],
     threshold: number = 0.6,
   ): Promise<any> {
-    // Obtener todos los empleados activos
-    const employees = await this.employeeRepository.find({
-      where: { isActive: true },
-    });
+    if (!Array.isArray(faceDescriptor) || faceDescriptor.length === 0) {
+      throw new BadRequestException('Descriptor de entrada inválido.');
+    }
 
-    if (employees.length === 0) {
-      throw new NotFoundException('No hay empleados registrados');
+    const employees = await this.employeeRepository.find({ where: { isActive: true } });
+
+    // Filtrar candidatos que tengan faceDescriptor válido
+    const candidates = employees.filter(e => Array.isArray(e.faceDescriptor) && e.faceDescriptor.length > 0);
+
+    if (candidates.length === 0) {
+      this.logger.warn('recognize: no hay empleados con faceDescriptor registrado');
+      throw new NotFoundException('No hay descriptores faciales registrados.');
     }
 
     let bestMatch: EmployeeEntity | null = null;
     let bestDistance = Infinity;
 
-    // Comparar con cada empleado
-    for (const employee of employees) {
-      const distance = this.calculateEuclideanDistance(
-        faceDescriptor,
-        employee.faceDescriptor,
-      );
-
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        bestMatch = employee;
+    for (const employee of candidates) {
+      try {
+        const distance = this.calculateEuclideanDistance(faceDescriptor, employee.faceDescriptor as number[]);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          bestMatch = employee;
+        }
+      } catch (err) {
+        // Si por alguna razón un descriptor de empleado está corrupto, loguearlo y continuar
+        this.logger.warn(`Error calculando distancia para empleado ${employee.id}`, err);
       }
     }
 
     const isMatch = bestDistance < threshold && bestMatch !== null;
+
+    // Guardar historial del intento
+    await this.logRepository.save({
+      matched: isMatch,
+      employeeId: isMatch && bestMatch ? bestMatch.id : undefined,
+      distance: bestDistance === Infinity ? 0 : bestDistance,
+      confidence: bestDistance === Infinity ? 0 : Math.max(0, 1 - bestDistance),
+      // ipAddress: ... (si decides pasarla desde el controlador)
+    });
 
     return {
       matched: isMatch,
@@ -77,9 +91,6 @@ export class RecognitionService {
     };
   }
 
-  /**
-   * Verificar si dos descriptores coinciden
-   */
   async compare(
     descriptor1: number[],
     descriptor2: number[],

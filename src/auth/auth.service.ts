@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { CreateAuthDto } from './dtos/create-auth.dto'; 
+import { LoginAuthDto } from './dtos/login-auth.dto'; 
 import { UsersService } from '../users/users.service';
-import { ManagerError } from './../common/errors/manager.errors';
-import { OmitPassword } from 'src/common/types/users/omit-password.user';
-import { CreateAuthDto } from './dtos/create-auth.dto';
-import { LoginAuthDto } from './dtos/login-auth.dto';
+import { ManagerError } from 'src/common/errors/manager.errors'; 
+import { OmitPassword } from 'src/common/types/users/omit-password.user'; 
+import * as bcrypt from 'bcrypt';
 
 @Injectable()
 export class AuthService {
@@ -13,8 +14,17 @@ export class AuthService {
     private readonly usersService: UsersService,
   ) {}
 
-  register(createAuthDto: CreateAuthDto) {
-    return 'This action adds a new auth';
+  async register(createAuthDto: CreateAuthDto) {
+    try {
+      const user = await this.usersService.create(createAuthDto as any);
+      return user;
+    } catch (error) {
+      if (error instanceof ManagerError) throw error;
+      throw new ManagerError({
+        type: 'INTERNAL_SERVER_ERROR',
+        message: 'Error registering user',
+      });
+    }
   }
 
   async login(loginAuthDto: LoginAuthDto,): Promise<{ user: OmitPassword; token: string }> {
@@ -22,7 +32,7 @@ export class AuthService {
     try {
       const user = await this.usersService.findOneByEmail(email);
 
-      if (!user || user.password !== password) {
+      if (!user || !(await bcrypt.compare(password, user.password))) {
         throw new ManagerError({
           type: 'BAD_REQUEST',
           message: 'Credencials not valid!',

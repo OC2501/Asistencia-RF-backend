@@ -1,14 +1,11 @@
-version: '3.1'
 
 services:
   attendance_pg:
     image: postgres:15.1
     container_name: attendance_pg
     restart: always
-    environment:
-      POSTGRES_DB: attendance
-      POSTGRES_USER: attendance_user
-      POSTGRES_PASSWORD: secret123456
+    env_file:
+      - .env.development
     ports:
       - 5432:5432
     volumes:

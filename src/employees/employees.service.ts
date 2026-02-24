@@ -1,66 +1,167 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import { ManagerError } from 'src/common/errors/manager.errors'; 
+import { PaginationDto } from 'src/common/dtos/pagination.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EmployeeEntity } from './entities/employee.entity';
-import * as bcrypt from 'bcrypt';
-import { CreateEmployeeDto } from './dto/create-employee.dto';
+import { UpdateEmployeeDto } from './dto/update-employee.dto';
+import { UsersService } from 'src/users/users.service';
 
 @Injectable()
 export class EmployeesService {
   constructor(
-    @InjectRepository(EmployeeEntity)
-    private readonly employeeRepository: Repository<EmployeeEntity>,
-  ) {}
+      @InjectRepository(EmployeeEntity)
+      private readonly EmployeeRepository: Repository<EmployeeEntity>,
+      private readonly userService: UsersService,  
+    ) {}
+  
+    async create(createEmployeeDto: any) {
 
-  async create(createEmployeeDto: CreateEmployeeDto): Promise<EmployeeEntity> {
-    // Verificar que no existe con el mismo email o documento
-    const existing = await this.employeeRepository.findOne({
-      where: [
-        { email: createEmployeeDto.email },
-        { documentId: createEmployeeDto.documentId },
-      ],
-    });
+      const { userId, ...rest } = createEmployeeDto;
 
-    if (existing) {
-      throw new BadRequestException('Empleado ya registrado');
+      try {
+        const user = await this.userService.findOne(userId);
+        if (!user) {
+          throw new ManagerError({
+            type: 'NOT_FOUND',
+            message: 'User not found',
+          });
+        }
+        createEmployeeDto = { ...rest, user };
+        const employee = await this.EmployeeRepository.save(createEmployeeDto);
+  
+        if (!employee) {
+          throw new ManagerError({
+            type: 'CONFLICT',
+            message: 'Employee not created!',
+          });
+        }
+  
+        return employee;
+      } catch (error) {
+        ManagerError.createSignatureError(error.message);
+      }
+    }
+  
+    async findAll(paginationDto: PaginationDto, user: any) {
+      const { page, limit } = paginationDto;
+      const skip = (page - 1) * limit;
+      const { role } = user;
+
+      if (role !== 'ADMIN') {
+        throw new ManagerError({ type: 'UNAUTHORIZED', message: 'Only admins can list employees' });
+      }
+      
+        try {
+        const [total, data] = await Promise.all([
+          this.EmployeeRepository.count({ where: { isActive: true } }),
+          this.EmployeeRepository
+            .createQueryBuilder('employee')
+            .where('employee.isActive = :isActive', { isActive: true })
+            .leftJoinAndSelect('employee.attendanceRecords', 'attendanceRecords')
+            .leftJoinAndSelect('employee.user', 'user')
+            .take(limit)
+            .skip(skip)
+            .getMany(),
+        ]);
+  
+        const lastPage = Math.ceil(total / limit);
+  
+        return {
+          data,
+          total,
+          page,
+          limit,
+          lastPage,
+        };
+      } catch (error) {
+        ManagerError.createSignatureError(error.message);
+      }
+    }
+  
+    
+  
+    async findOne(id: string, user?: any) {
+      try {
+        if (user && user.role !== 'ADMIN' && user.id !== id) {
+          throw new ManagerError({ type: 'UNAUTHORIZED', message: 'Unauthorized' });
+        }
+
+        const employee = await this.EmployeeRepository
+          .createQueryBuilder('employee')
+          .where('employee.id = :id AND employee.isActive = :isActive', { id, isActive: true })
+          .leftJoinAndSelect('employee.attendanceRecords', 'attendanceRecords')
+          .leftJoinAndSelect('employee.user', 'user')
+          .getOne();
+        
+        if (!employee) {
+          throw new ManagerError({
+            type: 'NOT_FOUND',
+            message: 'Employee not found',
+          });
+        }
+      
+         return employee;
+      } catch (error) {
+        ManagerError.createSignatureError(error.message);
+      }
+    }
+  
+    async update(id: string, updateEmployeeDto: UpdateEmployeeDto, user: any){
+      try {
+        // Verificar permisos y existencia
+        await this.findOne(id, user);
+
+        const updateResult = await this.EmployeeRepository.update(
+          { id, isActive: true },
+          updateEmployeeDto,
+        );
+        if (updateResult.affected === 0) {
+          throw new ManagerError({
+            type: 'NOT_FOUND',
+            message: 'Employee not found',
+          });
+        }
+  
+        return updateResult;
+      } catch (error) {
+        ManagerError.createSignatureError(error.message);
+      }
+    }
+  
+    async remove(id: string, user: any) {
+      try {
+        // Verificar permisos y existencia
+        await this.findOne(id, user);
+
+        const updateResult = await this.EmployeeRepository.update(
+          { id, isActive: true },
+          { isActive: false },
+        );
+        if (updateResult.affected === 0) {
+          throw new ManagerError({
+            type: 'NOT_FOUND',
+            message: 'User not found',
+          });
+        }
+  
+        
+        return updateResult;
+      } catch (error) {
+        ManagerError.createSignatureError(error.message);
+      }
     }
 
-    const employee = this.employeeRepository.create(createEmployeeDto);
-    return await this.employeeRepository.save(employee);
-  }
-
-  async findAll(): Promise<EmployeeEntity[]> {
-    return await this.employeeRepository.find({
-      where: { isActive: true },
-    });
-  }
-
-  async findById(id: string): Promise<EmployeeEntity> {
-    const employee = await this.employeeRepository.findOne({
-      where: { id, isActive: true },
-    });
-
-    if (!employee) {
-      throw new NotFoundException('Empleado no encontrado');
+    async findOneByUserId(userId: string) {
+      const employee = await this.EmployeeRepository.findOne({
+        where: { user: { id: userId }, isActive: true },
+      });
+      return employee;
     }
-
-    return employee;
-  }
-
-  async update(id: string, updateData: Partial<EmployeeEntity>): Promise<EmployeeEntity> {
-    const employee = await this.findById(id);
-    Object.assign(employee, updateData);
-    return await this.employeeRepository.save(employee);
-  }
-
-  async delete(id: string): Promise<void> {
-    const employee = await this.findById(id);
-    employee.isActive = false;
-    await this.employeeRepository.save(employee);
-  }
-
-  async findByFaceDescriptor(descriptor: number[]): Promise<EmployeeEntity | null> {
-    // En producción, podrías usar una búsqueda más sofisticada
-    return null;
-  }
+  
+    async setLastAttendance(id: string, date: Date) {
+      await this.EmployeeRepository.update(id, {
+        lastAttendance: date,
+      });
+    }
 }

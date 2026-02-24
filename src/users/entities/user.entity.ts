@@ -1,6 +1,7 @@
-import { Column, Entity } from 'typeorm';
+import { Column, Entity, OneToMany } from 'typeorm';
 import { BaseEntity } from '../../common/config/base.entity';
 import { UserRole } from '../../common/enums/roles';
+import { EmployeeEntity } from '../../employees/entities/employee.entity';
 
 @Entity('users')
 export class UserEntity extends BaseEntity {
@@ -21,4 +22,11 @@ export class UserEntity extends BaseEntity {
       
       @Column({ type: 'varchar', length: 255 })
       department: string;
+
+      @Column({ type: 'varchar', length: 255, nullable: true })
+      photoUrl?: string;
+
+      @OneToMany(() => EmployeeEntity, employee => employee.user, { cascade: true })
+      employees: EmployeeEntity[]
+
 }

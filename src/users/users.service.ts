@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
-import { ManagerError } from 'src/common/errors/manager.errors';
+import { ManagerError } from 'src/common/errors/manager.errors'; 
 import { PaginationDto } from 'src/common/dtos/pagination.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { UserEntity } from './entities/user.entity';
+import * as bcrypt from 'bcrypt';
 
 @Injectable()
 export class UsersService {
@@ -16,6 +17,7 @@ export class UsersService {
   
     async create(createUserDto: CreateUserDto,) {
       try {
+        createUserDto.password = await bcrypt.hash(createUserDto.password, 10);
         const user = await this.UserRepository.save(createUserDto);
   
         if (!user) {
@@ -31,16 +33,22 @@ export class UsersService {
       }
     }
   
-    async findAll(paginationDto: PaginationDto) {
+    async findAll(paginationDto: PaginationDto, user: any) {
       const { page, limit } = paginationDto;
       const skip = (page - 1) * limit;
+      const { role } = user;
+
+      if (role !== 'ADMIN') {
+        throw new ManagerError({ type: 'UNAUTHORIZED', message: 'Only admins can list users' });
+      }
       
         try {
         const [total, data] = await Promise.all([
           this.UserRepository.count({ where: { isActive: true } }),
           this.UserRepository
             .createQueryBuilder('user')
-            .where({ isActive: true })
+            .where('user.isActive = :isActive', { isActive: true })
+            .leftJoinAndSelect('user.employees', 'employees')
             .take(limit)
             .skip(skip)
             .getMany(),
@@ -62,52 +70,67 @@ export class UsersService {
   
     
   
-    async findOne(id: string) {
+    async findOne(id: string, user?: any) {
       try {
-        const user = await this.UserRepository
+        if (user && user.role !== 'ADMIN' && user.id !== id) {
+          throw new ManagerError({ type: 'UNAUTHORIZED', message: 'Unauthorized' });
+        }
+
+        const userEntity = await this.UserRepository
           .createQueryBuilder('user')
-          .where({ id, isActive: true })
+          .where('user.id = :id AND user.isActive = :isActive', { id, isActive: true })
+          .leftJoinAndSelect('user.employees', 'employees')
           .getOne();
         
-        if (!user) {
+        if (!userEntity) {
           throw new ManagerError({
             type: 'NOT_FOUND',
             message: 'User not found',
           });
         }
       
-         return user;
+         return userEntity;
       } catch (error) {
         ManagerError.createSignatureError(error.message);
       }
     }
   
-    async update(id: string, updateUserDto: UpdateUserDto,){
+    async update(id: string, updateUserDto: UpdateUserDto, user: any){
       try {
-        const user = await this.UserRepository.update(
+        // Verificar permisos y existencia
+        await this.findOne(id, user);
+
+        if (updateUserDto.password) {
+          updateUserDto.password = await bcrypt.hash(updateUserDto.password, 10);
+        }
+
+        const updateResult = await this.UserRepository.update(
           { id, isActive: true },
           updateUserDto,
         );
-        if (user.affected === 0) {
+        if (updateResult.affected === 0) {
           throw new ManagerError({
             type: 'NOT_FOUND',
             message: 'User not found',
           });
         }
   
-        return user;
+        return updateResult;
       } catch (error) {
         ManagerError.createSignatureError(error.message);
       }
     }
   
-    async remove(id: string) {
+    async remove(id: string, user: any) {
       try {
-        const user = await this.UserRepository.update(
+        // Verificar permisos y existencia
+        await this.findOne(id, user);
+
+        const updateResult = await this.UserRepository.update(
           { id, isActive: true },
           { isActive: false },
         );
-        if (user.affected === 0) {
+        if (updateResult.affected === 0) {
           throw new ManagerError({
             type: 'NOT_FOUND',
             message: 'User not found',
@@ -115,7 +138,7 @@ export class UsersService {
         }
   
         
-        return user;
+        return updateResult;
       } catch (error) {
         ManagerError.createSignatureError(error.message);
       }
@@ -138,4 +161,3 @@ export class UsersService {
     }
   }
 }
-
